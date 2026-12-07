@@ -10,17 +10,19 @@ A web AR companion for the artist's book *From the Other Room*. Point a phone at
 
 ## How it works
 
-- [MindAR](https://github.com/hiukim/mind-ar-js) image tracking recognises each spread from `targets/spreads.mind`.
-- When a spread is found its 30-second scene fades in from the beginning and loops while the page stays open.
-- When the page leaves view, the sound waits 1.2 s (so a shaky hand doesn't cut it), then fades out over 1.5 s. Coming back to the page restarts its scene.
-- The small buttons at the bottom play a scene by hand, as a backup if tracking struggles in the room.
-- Everything is self-hosted (MindAR 1.2.5, three.js 0.160 in `vendor/`), so it works without any CDN.
+- Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins. Coming back to a page restarts its scene.
+- Tap the screen once to turn sound on (phones block web audio until the first tap).
+- The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
+- Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle, rotated, close up, in warm or dim light, and with the pop-up sofa at the fold.
+- `targets/spreads.mind` holds 9 images: each full spread plus its left and right page, so one page in view is enough.
+- A page has to be recognised twice in a row before its sound starts, and can drop out of view for 1.5 s before the sound fades.
+- Everything is self-hosted (MindAR 1.2.5 in `vendor/`), so it works without any CDN.
 
 ## Using it
 
-1. Open the GitHub Pages link on your phone (the camera needs https).
-2. Turn your ringer on and the volume up, then tap **Begin** and allow the camera.
-3. Hold the phone so the whole spread is in view. Landscape works best.
+1. Open the GitHub Pages link on your phone (the camera needs https): https://dhruvkorasala100.github.io/from-the-other-room-FINAL/
+2. Turn the ringer on and the volume up, allow the camera, and tap the screen once.
+3. Show a spread to the camera.
 
 ## Running it locally
 
@@ -32,6 +34,6 @@ Then open http://localhost:8000. A phone needs https, so test on the Pages link.
 
 ## Changing a target
 
-Replace the image in `targets/` (about 1200 × 600, straight-on), then run `python tools/compile.py` to rebuild `targets/spreads.mind`.
+Replace the images in `targets/` (the spread at 1200 × 600 and its two pages at 800 × 800, straight-on), then run `python tools/compile.py` to rebuild `targets/spreads.mind`.
 
 Sounds: field recordings from Pixabay (Pixabay Content License), plus the artist's own recordings.

@@ -1,153 +1,216 @@
-import { MindARThree } from "mindar-image-three";
+import { Controller } from "./vendor/mindar/mindar-image.prod.js";
 
-// Order must match the order the targets were compiled in (targets/spreads.mind).
-const SCENES = [
-  { title: "Rice Fields at Dawn", audio: "audio/ricefields.mp3" },
-  { title: "The Reservoir, Mississippi", audio: "audio/reservoir.mp3" },
-  { title: "Ganesh Temple and Home, Flushing", audio: "audio/ganeshtemple.mp3" },
-];
+// Audio for each spread.
+const SCENES = ["audio/ricefields.mp3", "audio/reservoir.mp3", "audio/ganeshtemple.mp3"];
 
-const FADE_IN = 1.2;      // seconds
-const FADE_OUT = 1.5;     // seconds
-const LOST_GRACE = 1200;  // ms to wait before fading out, so a brief tracking flicker doesn't cut the sound
+// targets/spreads.mind holds 9 images, compiled in this order:
+// the 3 full spreads, then the left and right page of each spread.
+// Any of them starts that spread's sound, so it works close up, at an angle, or with one page in view.
+const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2];
 
-const $ = (id) => document.getElementById(id);
-const statusEl = $("status");
-const nowEl = $("now");
-const nowText = $("now-text");
-const manualButtons = [...document.querySelectorAll("#manual button")];
+const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
+const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
+const FADE_IN = 1.2;       // seconds
+const FADE_OUT = 1.5;      // seconds
+const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
-let ctx;
+const video = document.getElementById("cam");
+const hint = document.getElementById("hint");
+const toast = document.getElementById("toast");
+const flipBtn = document.getElementById("flip");
+const scanCanvas = document.createElement("canvas");
+const scanCtx = scanCanvas.getContext("2d", { willReadFrequently: true });
+
+// ---------------------------------------------------------------- sound
+let ctx = null;
 const buffers = [];
-const voices = SCENES.map(() => ({ source: null, gain: null, lostTimer: null, playing: false }));
-let current = -1;
+const voices = SCENES.map(() => ({ source: null, gain: null, playing: false }));
+let current = -1;          // scene whose page is in view
+const rawAudio = Promise.all(SCENES.map((u) => fetch(u).then((r) => r.arrayBuffer())));
 
-function setStatus(msg) { statusEl.textContent = msg; }
-
-function updateHud() {
-  if (current >= 0) {
-    nowText.textContent = SCENES[current].title;
-    nowEl.classList.add("playing");
-  } else {
-    nowText.textContent = "Point at a spread";
-    nowEl.classList.remove("playing");
-  }
-  manualButtons.forEach((b, i) => b.classList.toggle("on", i === current));
-}
-
-async function loadAudio() {
-  // Let Web Audio play with the iPhone ringer switch on silent (Safari 17+).
+async function unlockAudio() {
+  if (ctx) return;
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   await ctx.resume();
-  const data = await Promise.all(SCENES.map((s) => fetch(s.audio).then((r) => {
-    if (!r.ok) throw new Error(`Could not load ${s.audio}`);
-    return r.arrayBuffer();
-  })));
-  for (const d of data) {
-    buffers.push(await new Promise((res, rej) => ctx.decodeAudioData(d, res, rej)));
-  }
+  hint.hidden = true;
+  const data = await rawAudio;
+  for (const d of data) buffers.push(await new Promise((res, rej) => ctx.decodeAudioData(d.slice(0), res, rej)));
+  if (current >= 0) startVoice(current);   // a page was already in view before the tap
+}
+["pointerdown", "touchend", "click"].forEach((ev) =>
+  window.addEventListener(ev, (e) => { if (!flipBtn.contains(e.target)) unlockAudio(); }, { passive: true })
+);
+
+function startVoice(i) {
+  if (!ctx || buffers.length < SCENES.length) return;
+  const v = voices[i];
+  if (v.playing) return;
+  const src = ctx.createBufferSource();
+  src.buffer = buffers[i];
+  src.loop = true;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  gain.gain.linearRampToValueAtTime(1, ctx.currentTime + FADE_IN);
+  src.connect(gain).connect(ctx.destination);
+  src.start();
+  Object.assign(v, { source: src, gain, playing: true });
 }
 
-function play(i) {
+function stopVoice(i) {
   const v = voices[i];
-  clearTimeout(v.lostTimer);
-  v.lostTimer = null;
-
-  // Fade out any other scene that is still sounding.
-  voices.forEach((_, j) => { if (j !== i) stop(j); });
-
-  if (v.playing) {
-    // Same page came back during its fade-out: bring it back up without restarting.
-    const g = v.gain.gain, t = ctx.currentTime;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(1, t + 0.4);
-  } else {
-    const src = ctx.createBufferSource();
-    src.buffer = buffers[i];
-    src.loop = true;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(1, ctx.currentTime + FADE_IN);
-    src.connect(gain).connect(ctx.destination);
-    src.start();
-    Object.assign(v, { source: src, gain, playing: true });
-  }
-  current = i;
-  updateHud();
-}
-
-function stop(i) {
-  const v = voices[i];
-  clearTimeout(v.lostTimer);
-  v.lostTimer = null;
-  if (!v.playing) return;
+  if (!v.playing || !ctx) return;
   const g = v.gain.gain, t = ctx.currentTime;
   g.cancelScheduledValues(t);
   g.setValueAtTime(g.value, t);
   g.linearRampToValueAtTime(0, t + FADE_OUT);
-  const src = v.source;
-  src.stop(t + FADE_OUT + 0.05);
-  src.onended = () => { if (v.source === src) Object.assign(v, { source: null, gain: null, playing: false }); };
-  // Mark as not playing now so the next "found" restarts the scene from the beginning.
-  v.playing = false;
-  v.source = src; // keep reference until it ends
-  if (current === i) { current = -1; updateHud(); }
+  v.source.stop(t + FADE_OUT + 0.05);
+  Object.assign(v, { source: null, gain: null, playing: false });  // next time, the scene starts from the beginning
 }
 
-function onLost(i) {
-  const v = voices[i];
-  clearTimeout(v.lostTimer);
-  v.lostTimer = setTimeout(() => stop(i), LOST_GRACE);
+// ---------------------------------------------------------------- page recognition
+let mindBuffer = null;
+let controller = null;
+let streak = { scene: -1, count: 0 };
+let lastSeen = 0;          // time the current page was last recognised
+
+function pageSeen(s) {
+  if (streak.scene === s) streak.count++; else streak = { scene: s, count: 1 };
+  if (s === current) { lastSeen = performance.now(); return; }
+  if (streak.count >= FOUND_PASSES) {
+    if (current >= 0) stopVoice(current);
+    current = s;
+    lastSeen = performance.now();
+    startVoice(s);
+  }
 }
 
-async function startAR() {
-  const mindar = new MindARThree({
-    container: $("ar"),
-    imageTargetSrc: "targets/spreads.mind",
-    maxTrack: 1,
-    uiLoading: "no",
-    uiScanning: "no",
-    uiError: "no",
-    filterMinCF: 0.0001,
-    filterBeta: 0.001,
-    warmupTolerance: 3,
-    missTolerance: 8,
-  });
-  const { renderer, scene, camera } = mindar;
-  SCENES.forEach((_, i) => {
-    const anchor = mindar.addAnchor(i);
-    anchor.onTargetFound = () => play(i);
-    anchor.onTargetLost = () => onLost(i);
-  });
-  await mindar.start();
-  renderer.setAnimationLoop(() => renderer.render(scene, camera));
+function nothingSeen() {
+  streak = { scene: -1, count: 0 };
 }
 
-$("begin").addEventListener("click", async () => {
-  const btn = $("begin");
-  btn.disabled = true;
+function checkLost() {
+  if (current >= 0 && performance.now() - lastSeen > LOST_MS) {
+    stopVoice(current);
+    current = -1;
+  }
+}
+
+async function makeController(w, h) {
+  if (controller && controller.worker) controller.worker.terminate();
+  controller = null;
+  if (!mindBuffer) mindBuffer = await fetch("targets/spreads.mind").then((r) => r.arrayBuffer());
+  const c = new Controller({ inputWidth: w, inputHeight: h, maxTrack: 1 });
+  c.addImageTargetsFromBuffer(mindBuffer.slice(0));
+  controller = c;
+}
+
+let generation = 0;  // bumps whenever the camera changes, so an old scan loop stops itself
+
+async function scanLoop(gen) {
+  while (gen === generation) {
+    const c = controller;
+    if (c && video.readyState >= 2) {
+      scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
+      try {
+        const { featurePoints } = await c.detect(scanCanvas);
+        let hit = -1;
+        if (featurePoints.length > 0) {
+          // Check the page that is already playing first, then the rest.
+          const order = TARGET_SCENE.map((_, t) => t)
+            .sort((a, b) => (TARGET_SCENE[b] === current) - (TARGET_SCENE[a] === current));
+          for (const t of order) {
+            if (gen !== generation) return;
+            const { modelViewTransform } = await c.match(featurePoints, t);
+            if (modelViewTransform) { hit = TARGET_SCENE[t]; break; }
+          }
+        }
+        if (gen !== generation) return;
+        if (hit >= 0) pageSeen(hit); else nothingSeen();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    checkLost();
+    await new Promise((r) => setTimeout(r, 60));
+  }
+}
+
+// ---------------------------------------------------------------- camera
+let stream = null;
+let cams = [];
+let camIndex = -1;
+
+async function openCamera(deviceId) {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  const constraints = {
+    audio: false,
+    video: deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+  };
+  stream = await navigator.mediaDevices.getUserMedia(constraints);
+  video.srcObject = stream;
+  await video.play();
+  if (!video.videoWidth) await new Promise((r) => video.addEventListener("loadedmetadata", r, { once: true }));
+
+  const settings = stream.getVideoTracks()[0].getSettings();
+  video.classList.toggle("mirror", settings.facingMode === "user");
+
+  const scale = SCAN_SIZE / Math.max(video.videoWidth, video.videoHeight);
+  scanCanvas.width = Math.round(video.videoWidth * scale);
+  scanCanvas.height = Math.round(video.videoHeight * scale);
+  await makeController(scanCanvas.width, scanCanvas.height);
+
+  generation++;
+  scanLoop(generation);
+  return settings.deviceId;
+}
+
+function showToast(msg, ms = 1800) {
+  toast.textContent = msg;
+  toast.hidden = false;
+  clearTimeout(showToast.t);
+  showToast.t = setTimeout(() => { toast.hidden = true; }, ms);
+}
+
+// Step through every camera on the device: front/back (and other lenses) on a phone, built-in/external on a laptop.
+let switching = false;
+flipBtn.addEventListener("click", async () => {
+  if (switching) return;
+  switching = true;
   try {
-    setStatus("Loading sounds…");
-    await loadAudio();
-    setStatus("Starting camera…");
-    await startAR();
-    $("intro").classList.add("hide");
-    $("hud").hidden = false;
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    if (cams.length < 2) return;
+    const liveId = stream && stream.getVideoTracks()[0].getSettings().deviceId;
+    if (camIndex < 0) camIndex = Math.max(0, cams.findIndex((c) => c.deviceId === liveId));
+    camIndex = (camIndex + 1) % cams.length;
+    await openCamera(cams[camIndex].deviceId);
+    showToast(cams[camIndex].label || `Camera ${camIndex + 1}`);
   } catch (err) {
     console.error(err);
-    btn.disabled = false;
-    setStatus(
-      err && err.name === "NotAllowedError"
-        ? "Camera access was blocked. Allow camera access for this site, then tap Begin again."
-        : "Something went wrong starting the camera. Reload the page and try again."
-    );
+    showToast("Couldn't switch camera");
+  } finally {
+    switching = false;
   }
 });
 
-// Backup for the critique: tap a scene name to play it by hand (tap again to stop).
-manualButtons.forEach((b) => b.addEventListener("click", () => {
-  const i = Number(b.dataset.scene);
-  if (current === i) stop(i); else play(i);
-}));
+document.addEventListener("visibilitychange", () => {
+  if (!ctx) return;
+  if (document.hidden) ctx.suspend(); else ctx.resume();
+});
+
+(async () => {
+  try {
+    await openCamera();
+    if (!ctx) hint.hidden = false;
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    flipBtn.hidden = cams.length < 2;
+  } catch (err) {
+    console.error(err);
+    showToast("Allow camera access, then reload", 60000);
+  }
+})();
+
+// Small read-only hook used by the automated test.
+window.__fotr = { get current() { return current; }, get playing() { return voices.map((v) => v.playing); }, get unlocked() { return !!ctx; } };

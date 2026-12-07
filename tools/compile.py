@@ -2,7 +2,7 @@
 
 Usage (from the repo root):  pip install playwright && playwright install chromium
                              python tools/compile.py
-Keep the order: ricefields, reservoir, ganeshtemple (it must match SCENES in app.js).
+Keep the order below: it must match TARGET_SCENE in app.js (3 full spreads, then left/right page of each).
 """
 import base64, subprocess, sys, time, os
 from playwright.sync_api import sync_playwright
@@ -17,7 +17,10 @@ try:
         pg = b.new_page()
         pg.goto("http://localhost:8765/tools/compile.html")
         pg.wait_for_function("window.ready === true")
-        data = pg.evaluate("compileTargets(['../targets/ricefields.jpg','../targets/reservoir.jpg','../targets/ganeshtemple.jpg'])")
+        names = ["ricefields", "reservoir", "ganeshtemple",
+                 "ricefields_left", "ricefields_right", "reservoir_left", "reservoir_right",
+                 "ganeshtemple_left", "ganeshtemple_right"]
+        data = pg.evaluate("compileTargets(%s)" % [f"../targets/{n}.jpg" for n in names])
         out = os.path.join(ROOT, "targets", "spreads.mind")
         open(out, "wb").write(base64.b64decode(data))
         print("wrote", out)
