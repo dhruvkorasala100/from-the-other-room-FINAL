@@ -1,14 +1,16 @@
 import { Controller } from "./vendor/mindar/mindar-image.prod.js";
+import { enhance, localNormalize } from "./lighting.js";
 
 // Audio for each spread.
 const SCENES = ["audio/ricefields.mp3", "audio/reservoir.mp3", "audio/ganeshtemple.mp3"];
 
-// targets/spreads.mind holds 18 images, compiled in this order:
-//  0-8   the digital artwork: 3 full spreads, then the left and right page of each spread
-//  9-17  the same, made from photos of the printed book (true print colours, layout and fold shadow)
-// Any of them starts that spread's sound, so it works close up, at an angle, or with one page in view.
-const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2, 0, 1, 2, 0, 0, 1, 1, 2, 2];
-const PRINT_FIRST = [9, 10, 11, 12, 13, 14, 15, 16, 17, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+// targets/spreads.mind holds 27 images, compiled in this order:
+//  0-8    the digital artwork: 3 full spreads, then the left and right page of each spread
+//  9-17   the same, made from photos of the printed book (true print colours, layout and fold shadow)
+//  18-26  each printed spread seen steeply from the left, from the right, and tilted back
+// Any of them starts that spread's sound, so it works close up, at steep angles, or with one page in view.
+const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2, 0, 1, 2, 0, 0, 1, 1, 2, 2, 0, 0, 0, 1, 1, 1, 2, 2, 2];
+const PRINT_FIRST = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 const LOOP_SECONDS = 60;   // each scene is a one-minute seamless loop
 const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds before where it faded out
@@ -30,6 +32,10 @@ const scanCanvas = document.createElement("canvas");
 const scanCtx = scanCanvas.getContext("2d", { willReadFrequently: true });
 const mirrorCanvas = document.createElement("canvas");   // flipped copy, for webcams that send a mirrored picture
 const mirrorCtx = mirrorCanvas.getContext("2d", { willReadFrequently: true });
+const lightCanvas = document.createElement("canvas");    // brightness/contrast-corrected copy for difficult lighting
+// Ways of looking at each camera frame. "normal" first; the others help with dark, washed-out,
+// tinted, glary or shadowed pages, and with webcams that mirror the picture.
+const VIEWS = ["normal", "corrected", "local", "mirrored"];
 
 // ---------------------------------------------------------------- sound
 let ctx = null;
@@ -144,9 +150,12 @@ function stopVoice(i, fade = FADE_OUT) {
 let mindBuffer = null;
 let controller = null;
 let recent = [];           // results of the last few camera checks (scene index or -1)
-let emptyChecks = 0;
 let lastSeen = 0;          // time the current page was last recognised
-let preferMirror = false;  // set once a mirrored picture has been recognised, so it is tried first
+let preferred = "normal";  // the way of looking that last recognised a page is tried first
+let fallbackTurn = 0;      // rotates through the other ways of looking, one per check
+let emptyRun = 0;          // checks in a row that found nothing
+let mirrorCam = false;     // true once this camera is known to send a mirrored picture; frames are then un-flipped
+let mirrorHits = 0;
 
 function remember(s) {
   recent.push(s);
@@ -155,7 +164,6 @@ function remember(s) {
 
 function pageSeen(s) {
   remember(s);
-  emptyChecks = 0;
   if (s === current) { lastSeen = performance.now(); return; }
   // A page that is only recognised now and then (soft skies, glare) still counts once it shows up twice in the last few checks.
   if (recent.filter((x) => x === s).length >= FOUND_HITS) {
@@ -170,7 +178,6 @@ function pageSeen(s) {
 
 function nothingSeen() {
   remember(-1);
-  emptyChecks++;
 }
 
 function checkLost() {
@@ -178,6 +185,13 @@ function checkLost() {
     stopVoice(current);
     current = -1;
   }
+}
+
+function frameFor(view) {
+  if (view === "mirrored") return mirrorFrame();
+  if (view === "corrected") return enhance(scanCanvas, lightCanvas);
+  if (view === "local") return localNormalize(scanCanvas, lightCanvas);
+  return scanCanvas;
 }
 
 function mirrorFrame() {
@@ -215,17 +229,32 @@ async function scanLoop(gen) {
   while (gen === generation) {
     const c = controller;
     if (c && video.readyState >= 2) {
+      scanCtx.setTransform(mirrorCam ? -1 : 1, 0, 0, 1, mirrorCam ? scanCanvas.width : 0, 0);
       scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
+      scanCtx.setTransform(1, 0, 0, 1, 0, 0);
       try {
-        // Try the picture as it comes, then a mirrored copy (some laptop webcams flip the image).
-        // The mirrored copy is tried every third empty check, to keep things quick.
-        const views = preferMirror ? [true, false] : emptyChecks % 3 === 2 ? [false, true] : [false];
+        // Look at the frame the way that worked last; if that finds nothing, also try one other way
+        // (corrected lighting, local lighting, or mirrored), rotating each check. At most two looks per check.
+        // When a special way of looking is preferred, every other check falls back to the plain view,
+        // so an ordinary page is picked up again straight away.
+        const others = VIEWS.filter((v) => v !== preferred && v !== "normal");
+        const turn = fallbackTurn++;
+        const second = preferred === "normal" ? others[turn % others.length]
+          : turn % 2 === 0 ? "normal" : others[(turn >> 1) % others.length];
+        const tries = [preferred, second];
         let hit = -1;
-        for (const mirrored of views) {
-          const frame = mirrored ? mirrorFrame() : scanCanvas;
-          hit = await recognise(c, frame, gen);
+        for (const view of tries) {
+          hit = await recognise(c, frameFor(view), gen);
           if (gen !== generation) return;
-          if (hit >= 0) { preferMirror = mirrored; break; }
+          if (hit >= 0) { preferred = view; break; }
+        }
+        if (hit >= 0) {
+          emptyRun = 0;
+          // Pages keep turning up only in the mirrored view: this camera flips its picture, so un-flip every frame from now on.
+          if (preferred === "mirrored") { if (++mirrorHits >= 2) { mirrorCam = !mirrorCam; preferred = "normal"; mirrorHits = 0; } }
+          else mirrorHits = 0;
+        } else if (++emptyRun >= 3) {
+          preferred = "normal";   // nothing in view for a while: go back to looking the plain way first
         }
         if (hit >= 0) pageSeen(hit); else nothingSeen();
       } catch (err) {
@@ -261,8 +290,8 @@ async function openCamera(deviceId) {
   const scale = SCAN_SIZE / Math.max(video.videoWidth, video.videoHeight);
   scanCanvas.width = Math.round(video.videoWidth * scale);
   scanCanvas.height = Math.round(video.videoHeight * scale);
-  mirrorCanvas.width = scanCanvas.width;
-  mirrorCanvas.height = scanCanvas.height;
+  mirrorCanvas.width = lightCanvas.width = scanCanvas.width;
+  mirrorCanvas.height = lightCanvas.height = scanCanvas.height;
   await makeController(scanCanvas.width, scanCanvas.height);
 
   generation++;

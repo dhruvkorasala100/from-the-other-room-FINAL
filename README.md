@@ -16,8 +16,11 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 - Each scene is a one-minute loop with its signature moments in the first 15 seconds. At the end of each minute it fades almost to silence and rises again, like a breath, so you can hear it begin anew. Playback is about 3 dB below full volume.
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
-- Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle (top or bottom tilted away, from either side), rotated or upside down, close up, in warm or dim light, and with the pop-up sofa at the fold. If nothing is found, it also tries a mirrored copy of the frame, for webcams that flip the picture.
-- `targets/spreads.mind` holds 18 images: each full spread plus its left and right page, both from the digital artwork and from photos of the printed book (`*_print*.jpg`), so one page in view is enough and the real print's colours, layout and fold shadow are recognised.
+- Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking.
+- `targets/spreads.mind` holds 27 images: each spread and its left and right page from the digital artwork and from photos of the printed book (`*_print*.jpg`), plus each printed spread seen steeply from the left, from the right and tilted back (`*_print_side_*`, `*_print_tilt_back`).
+- Lighting correction (`lighting.js`): each camera frame can also be looked at with its brightness and contrast evened out, or evened out patch by patch (for glare spots and shadows). The app tries the way that worked last, plus one other way per check, so every check stays quick.
+- Mirrored webcams: if pages keep turning up only in a mirrored view, the app un-flips every frame from then on.
+- Tested on 192 views with no wrong pages: tilts up to about 65 degrees in every direction, rotated and upside down, near and far, one page or a corner, very dark, overexposed, warm and cool lamplight, glare, hand shadow, fog, grain, blur, mirrored, and with the pop-up sofa at the fold.
 - A page starts its sound once it is recognised in 2 of the last 4 camera checks (so softer pages that are recognised only now and then still start), and can drop out of view for 1.5 s before the sound fades.
 - Everything is self-hosted (MindAR 1.2.5 in `vendor/`), so it works without any CDN.
 
