@@ -13,8 +13,8 @@ const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds b
 const VOLUME = 0.7;        // overall level (about 3 dB below full)
 const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
 const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
-const FADE_IN = 1.5;       // seconds
-const FADE_OUT = 1.5;      // seconds
+const FADE_IN = 3.0;       // seconds: a new page's sound rises slowly
+const FADE_OUT = 2.5;      // seconds: the previous page's sound eases away underneath it
 const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
 const video = document.getElementById("cam");
@@ -30,7 +30,7 @@ const mirrorCtx = mirrorCanvas.getContext("2d", { willReadFrequently: true });
 let ctx = null;
 const buffers = [];
 const loopStart = [];      // where the sound begins in each decoded file (skips MP3 padding)
-const voices = SCENES.map(() => ({ source: null, gain: null, playing: false, offset: 0, startedAt: 0, startOffset: 0 }));
+const voices = SCENES.map(() => ({ source: null, gain: null, playing: false, offset: 0, startedAt: 0, startOffset: 0, stopTimer: null }));
 let master = null;
 let current = -1;          // scene whose page is in view
 const rawAudio = Promise.all(SCENES.map((u) => fetch(u).then((r) => r.arrayBuffer())));
@@ -68,10 +68,32 @@ function firstSound(buf) {
   return 0;
 }
 
+// Smooth (equal-power) fades, so one place dissolves into the next instead of cutting.
+function fadeTo(param, target, seconds) {
+  const t = ctx.currentTime;
+  let from = param.value;
+  if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t);
+  else { param.cancelScheduledValues(t); param.setValueAtTime(from, t); }
+  const steps = 64, curve = new Float32Array(steps);
+  for (let k = 0; k < steps; k++) {
+    const x = k / (steps - 1);
+    const shape = target > from ? Math.sin((x * Math.PI) / 2) : 1 - Math.cos((x * Math.PI) / 2);
+    curve[k] = from + (target - from) * shape;
+  }
+  param.setValueCurveAtTime(curve, t + 0.01, seconds);
+}
+
 function startVoice(i) {
   if (!ctx || buffers.length < SCENES.length) return;
   const v = voices[i];
   if (v.playing) return;
+  if (v.source && v.stopTimer) {
+    // The page came back while its sound was still fading out: bring the same sound back up.
+    clearTimeout(v.stopTimer); v.stopTimer = null;
+    fadeTo(v.gain.gain, 1, FADE_IN * 0.6);
+    v.playing = true;
+    return;
+  }
   const buf = buffers[i];
   const ls = loopStart[i];
   const le = Math.min(buf.duration, ls + LOOP_SECONDS);
@@ -81,26 +103,29 @@ function startVoice(i) {
   src.loopStart = ls;
   src.loopEnd = le;
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0, ctx.currentTime);
-  gain.gain.linearRampToValueAtTime(1, ctx.currentTime + FADE_IN);
+  gain.gain.value = 0;
   src.connect(gain).connect(master);
   src.start(0, ls + v.offset);   // resume where this page left off
+  fadeTo(gain.gain, 1, FADE_IN);
   Object.assign(v, { source: src, gain, playing: true, startedAt: ctx.currentTime, startOffset: v.offset });
 }
 
 function stopVoice(i) {
   const v = voices[i];
   if (!v.playing || !ctx) return;
-  const g = v.gain.gain, t = ctx.currentTime;
-  g.cancelScheduledValues(t);
-  g.setValueAtTime(g.value, t);
-  g.linearRampToValueAtTime(0, t + FADE_OUT);
-  v.source.stop(t + FADE_OUT + 0.05);
+  const t = ctx.currentTime;
+  fadeTo(v.gain.gain, 0, FADE_OUT);
   // Remember where this page's sound was, so coming back resumes it (a little before the fade began).
   const loopLen = Math.min(LOOP_SECONDS, buffers[i].duration - loopStart[i]);
   const pos = (v.startOffset + (t - v.startedAt)) % loopLen;
   v.offset = (pos - RESUME_BACK + loopLen) % loopLen;
-  Object.assign(v, { source: null, gain: null, playing: false });
+  v.playing = false;
+  const src = v.source;
+  v.stopTimer = setTimeout(() => {
+    try { src.stop(); } catch (_) {}
+    if (v.source === src) Object.assign(v, { source: null, gain: null });
+    v.stopTimer = null;
+  }, FADE_OUT * 1000 + 150);
 }
 
 // ---------------------------------------------------------------- page recognition
@@ -272,6 +297,7 @@ window.__fotr = {
   get current() { return current; },
   get playing() { return voices.map((v) => v.playing); },
   get unlocked() { return !!ctx; },
+  get gains() { return voices.map((v) => (v.gain ? Math.round(v.gain.gain.value * 100) / 100 : 0)); },
   get positions() {
     return voices.map((v, i) => {
       if (!ctx || !buffers[i]) return null;
