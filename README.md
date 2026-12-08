@@ -12,7 +12,7 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 
 - Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins.
 - Each page remembers where its sound was. Coming back to a page resumes it from there (a second and a half earlier, so nothing is lost in the fade).
-- Turning the page is a clear, calm change of place: the old sound fades fully out (1.6 s), there is a short quiet breath (0.7 s), then the new place rises from silence (3 s). If the same page only drops out for a moment, it just dips and comes back.
+- Turning the page is a calm handover: the old place drifts down over 3 s, and halfway through, once it is quiet, the new place begins rising softly over 4 s. Fades follow perceived loudness and ease in and out at both ends. If the same page only drops out for a moment, it just dips and comes back.
 - Each scene is a one-minute loop with its signature moments in the first 15 seconds. At the end of each minute it fades almost to silence and rises again, like a breath, so you can hear it begin anew. Playback is about 3 dB below full volume.
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.

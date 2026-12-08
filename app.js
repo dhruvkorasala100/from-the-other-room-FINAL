@@ -13,10 +13,10 @@ const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds b
 const VOLUME = 0.7;        // overall level (about 3 dB below full)
 const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
 const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
-const FADE_IN = 3.0;       // seconds: a page's sound rises slowly from silence
-const FADE_OUT = 2.5;      // seconds: a page's sound fades away when the book leaves the camera
-const TURN_OUT = 1.6;      // seconds: on a page turn, the old place fades fully out first
-const TURN_BREATH = 0.7;   // seconds of quiet between places, so a new page is clearly a new place
+const FADE_IN = 4.0;       // seconds: a page's sound rises slowly from silence
+const FADE_OUT = 3.0;      // seconds: a page's sound drifts away when the book leaves the camera
+const TURN_OUT = 3.0;      // seconds: on a page turn, the old place drifts down...
+const TURN_OVERLAP = 1.5;  // ...and the new place starts rising this far into it, once the old one is already quiet
 const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
 const video = document.getElementById("cam");
@@ -70,18 +70,24 @@ function firstSound(buf) {
   return 0;
 }
 
-// Smooth (equal-power) fades, so one place dissolves into the next instead of cutting.
+// Smooth fades shaped the way we hear loudness (in decibels, easing in and out at both ends),
+// so a place drifts away and another arrives without anything feeling sudden.
+const FLOOR_DB = -32;   // fades move evenly through the audible range, then settle to silence
 function fadeTo(param, target, seconds, delay = 0) {
   const t = ctx.currentTime;
-  let from = param.value;
+  const from = param.value;
   if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t);
   else { param.cancelScheduledValues(t); param.setValueAtTime(from, t); }
-  const steps = 64, curve = new Float32Array(steps);
+  const toDb = (g) => (g <= 0.025 ? FLOOR_DB : 20 * Math.log10(g));
+  const d0 = toDb(from), d1 = toDb(target);
+  const steps = 128, curve = new Float32Array(steps);
   for (let k = 0; k < steps; k++) {
     const x = k / (steps - 1);
-    const shape = target > from ? Math.sin((x * Math.PI) / 2) : 1 - Math.cos((x * Math.PI) / 2);
-    curve[k] = from + (target - from) * shape;
+    const ease = 0.5 - 0.5 * Math.cos(Math.PI * x);
+    curve[k] = Math.pow(10, (d0 + (d1 - d0) * ease) / 20);
   }
+  curve[0] = from;
+  curve[steps - 1] = target;
   param.setValueCurveAtTime(curve, t + 0.01 + delay, seconds);
 }
 
@@ -143,8 +149,8 @@ function pageSeen(s) {
   if (s === current) { lastSeen = performance.now(); return; }
   if (streak.count >= FOUND_PASSES) {
     let delay = 0;
-    // Turning to a new page: let the old place fade fully out, leave a short quiet breath, then begin the new one.
-    if (current >= 0 && voices[current].playing) { stopVoice(current, TURN_OUT); delay = TURN_OUT + TURN_BREATH; }
+    // Turning to a new page: the old place drifts down, and once it is quiet the new one rises underneath.
+    if (current >= 0 && voices[current].playing) { stopVoice(current, TURN_OUT); delay = TURN_OVERLAP; }
     current = s;
     lastSeen = performance.now();
     startVoice(s, delay);
