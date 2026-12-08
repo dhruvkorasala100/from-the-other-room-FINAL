@@ -1,6 +1,6 @@
 # From the Other Room — page audio
 
-A web AR companion for the artist's book *From the Other Room*. Point a phone at a spread and its sound scene plays. Turn the page and the sound fades and the next place begins.
+A web AR companion for the artist's book *From the Other Room*. Point a camera at a spread and its sound scene plays. Turn the page and the sound fades and the next place begins.
 
 | Spread | Target image | Audio |
 |---|---|---|
@@ -10,10 +10,12 @@ A web AR companion for the artist's book *From the Other Room*. Point a phone at
 
 ## How it works
 
-- Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins. Coming back to a page restarts its scene.
+- Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins.
+- Each page remembers where its sound was. Coming back to a page resumes it from there (a second and a half earlier, so nothing is lost in the fade).
+- Each scene is a one-minute seamless loop, with its signature moments in the first 15 seconds. Playback is about 3 dB below full volume.
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
-- Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle, rotated, close up, in warm or dim light, and with the pop-up sofa at the fold.
+- Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle (top or bottom tilted away, from either side), rotated or upside down, close up, in warm or dim light, and with the pop-up sofa at the fold. If nothing is found, it also tries a mirrored copy of the frame, for webcams that flip the picture.
 - `targets/spreads.mind` holds 9 images: each full spread plus its left and right page, so one page in view is enough.
 - A page has to be recognised twice in a row before its sound starts, and can drop out of view for 1.5 s before the sound fades.
 - Everything is self-hosted (MindAR 1.2.5 in `vendor/`), so it works without any CDN.

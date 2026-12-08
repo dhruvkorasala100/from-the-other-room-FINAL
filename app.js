@@ -8,9 +8,12 @@ const SCENES = ["audio/ricefields.mp3", "audio/reservoir.mp3", "audio/ganeshtemp
 // Any of them starts that spread's sound, so it works close up, at an angle, or with one page in view.
 const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2];
 
+const LOOP_SECONDS = 60;   // each scene is a one-minute seamless loop
+const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds before where it faded out
+const VOLUME = 0.7;        // overall level (about 3 dB below full)
 const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
 const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
-const FADE_IN = 1.2;       // seconds
+const FADE_IN = 1.5;       // seconds
 const FADE_OUT = 1.5;      // seconds
 const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
@@ -20,11 +23,15 @@ const toast = document.getElementById("toast");
 const flipBtn = document.getElementById("flip");
 const scanCanvas = document.createElement("canvas");
 const scanCtx = scanCanvas.getContext("2d", { willReadFrequently: true });
+const mirrorCanvas = document.createElement("canvas");   // flipped copy, for webcams that send a mirrored picture
+const mirrorCtx = mirrorCanvas.getContext("2d", { willReadFrequently: true });
 
 // ---------------------------------------------------------------- sound
 let ctx = null;
 const buffers = [];
-const voices = SCENES.map(() => ({ source: null, gain: null, playing: false }));
+const loopStart = [];      // where the sound begins in each decoded file (skips MP3 padding)
+const voices = SCENES.map(() => ({ source: null, gain: null, playing: false, offset: 0, startedAt: 0, startOffset: 0 }));
+let master = null;
 let current = -1;          // scene whose page is in view
 const rawAudio = Promise.all(SCENES.map((u) => fetch(u).then((r) => r.arrayBuffer())));
 
@@ -33,28 +40,52 @@ async function unlockAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   await ctx.resume();
+  master = ctx.createGain();
+  master.gain.value = VOLUME;
+  master.connect(ctx.destination);
   hint.hidden = true;
   const data = await rawAudio;
-  for (const d of data) buffers.push(await new Promise((res, rej) => ctx.decodeAudioData(d.slice(0), res, rej)));
+  for (const d of data) {
+    const buf = await new Promise((res, rej) => ctx.decodeAudioData(d.slice(0), res, rej));
+    buffers.push(buf);
+    loopStart.push(firstSound(buf));
+  }
   if (current >= 0) startVoice(current);   // a page was already in view before the tap
 }
 ["pointerdown", "touchend", "click"].forEach((ev) =>
   window.addEventListener(ev, (e) => { if (!flipBtn.contains(e.target)) unlockAudio(); }, { passive: true })
 );
 
+// MP3 files start with a few milliseconds of encoder padding; find where the sound really begins
+// so the one-minute loop joins without a gap.
+function firstSound(buf) {
+  const limit = Math.min(buf.length, Math.round(buf.sampleRate * 0.2));
+  for (let n = 0; n < limit; n++) {
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      if (Math.abs(buf.getChannelData(c)[n]) > 1e-4) return n / buf.sampleRate;
+    }
+  }
+  return 0;
+}
+
 function startVoice(i) {
   if (!ctx || buffers.length < SCENES.length) return;
   const v = voices[i];
   if (v.playing) return;
+  const buf = buffers[i];
+  const ls = loopStart[i];
+  const le = Math.min(buf.duration, ls + LOOP_SECONDS);
   const src = ctx.createBufferSource();
-  src.buffer = buffers[i];
+  src.buffer = buf;
   src.loop = true;
+  src.loopStart = ls;
+  src.loopEnd = le;
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0, ctx.currentTime);
   gain.gain.linearRampToValueAtTime(1, ctx.currentTime + FADE_IN);
-  src.connect(gain).connect(ctx.destination);
-  src.start();
-  Object.assign(v, { source: src, gain, playing: true });
+  src.connect(gain).connect(master);
+  src.start(0, ls + v.offset);   // resume where this page left off
+  Object.assign(v, { source: src, gain, playing: true, startedAt: ctx.currentTime, startOffset: v.offset });
 }
 
 function stopVoice(i) {
@@ -65,7 +96,11 @@ function stopVoice(i) {
   g.setValueAtTime(g.value, t);
   g.linearRampToValueAtTime(0, t + FADE_OUT);
   v.source.stop(t + FADE_OUT + 0.05);
-  Object.assign(v, { source: null, gain: null, playing: false });  // next time, the scene starts from the beginning
+  // Remember where this page's sound was, so coming back resumes it (a little before the fade began).
+  const loopLen = Math.min(LOOP_SECONDS, buffers[i].duration - loopStart[i]);
+  const pos = (v.startOffset + (t - v.startedAt)) % loopLen;
+  v.offset = (pos - RESUME_BACK + loopLen) % loopLen;
+  Object.assign(v, { source: null, gain: null, playing: false });
 }
 
 // ---------------------------------------------------------------- page recognition
@@ -73,6 +108,7 @@ let mindBuffer = null;
 let controller = null;
 let streak = { scene: -1, count: 0 };
 let lastSeen = 0;          // time the current page was last recognised
+let preferMirror = false;  // set once a mirrored picture has been recognised, so it is tried first
 
 function pageSeen(s) {
   if (streak.scene === s) streak.count++; else streak = { scene: s, count: 1 };
@@ -96,6 +132,27 @@ function checkLost() {
   }
 }
 
+function mirrorFrame() {
+  mirrorCtx.setTransform(-1, 0, 0, 1, mirrorCanvas.width, 0);
+  mirrorCtx.drawImage(scanCanvas, 0, 0);
+  return mirrorCanvas;
+}
+
+// Returns the scene whose page is in the frame, or -1.
+async function recognise(c, frame, gen) {
+  const { featurePoints } = await c.detect(frame);
+  if (!featurePoints.length) return -1;
+  // Check the page that is already playing first, then the rest.
+  const order = TARGET_SCENE.map((_, t) => t)
+    .sort((a, b) => (TARGET_SCENE[b] === current) - (TARGET_SCENE[a] === current));
+  for (const t of order) {
+    if (gen !== generation) return -1;
+    const { modelViewTransform } = await c.match(featurePoints, t);
+    if (modelViewTransform) return TARGET_SCENE[t];
+  }
+  return -1;
+}
+
 async function makeController(w, h) {
   if (controller && controller.worker) controller.worker.terminate();
   controller = null;
@@ -113,19 +170,15 @@ async function scanLoop(gen) {
     if (c && video.readyState >= 2) {
       scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
       try {
-        const { featurePoints } = await c.detect(scanCanvas);
+        // Try the picture as it comes, then a mirrored copy (some laptop webcams flip the image).
+        const views = preferMirror ? [true, false] : [false, true];
         let hit = -1;
-        if (featurePoints.length > 0) {
-          // Check the page that is already playing first, then the rest.
-          const order = TARGET_SCENE.map((_, t) => t)
-            .sort((a, b) => (TARGET_SCENE[b] === current) - (TARGET_SCENE[a] === current));
-          for (const t of order) {
-            if (gen !== generation) return;
-            const { modelViewTransform } = await c.match(featurePoints, t);
-            if (modelViewTransform) { hit = TARGET_SCENE[t]; break; }
-          }
+        for (const mirrored of views) {
+          const frame = mirrored ? mirrorFrame() : scanCanvas;
+          hit = await recognise(c, frame, gen);
+          if (gen !== generation) return;
+          if (hit >= 0) { preferMirror = mirrored; break; }
         }
-        if (gen !== generation) return;
         if (hit >= 0) pageSeen(hit); else nothingSeen();
       } catch (err) {
         console.error(err);
@@ -160,6 +213,8 @@ async function openCamera(deviceId) {
   const scale = SCAN_SIZE / Math.max(video.videoWidth, video.videoHeight);
   scanCanvas.width = Math.round(video.videoWidth * scale);
   scanCanvas.height = Math.round(video.videoHeight * scale);
+  mirrorCanvas.width = scanCanvas.width;
+  mirrorCanvas.height = scanCanvas.height;
   await makeController(scanCanvas.width, scanCanvas.height);
 
   generation++;
@@ -213,4 +268,15 @@ document.addEventListener("visibilitychange", () => {
 })();
 
 // Small read-only hook used by the automated test.
-window.__fotr = { get current() { return current; }, get playing() { return voices.map((v) => v.playing); }, get unlocked() { return !!ctx; } };
+window.__fotr = {
+  get current() { return current; },
+  get playing() { return voices.map((v) => v.playing); },
+  get unlocked() { return !!ctx; },
+  get positions() {
+    return voices.map((v, i) => {
+      if (!ctx || !buffers[i]) return null;
+      const loopLen = Math.min(LOOP_SECONDS, buffers[i].duration - loopStart[i]);
+      return v.playing ? (v.startOffset + (ctx.currentTime - v.startedAt)) % loopLen : v.offset;
+    });
+  },
+};
