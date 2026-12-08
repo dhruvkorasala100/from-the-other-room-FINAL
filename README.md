@@ -12,13 +12,13 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 
 - Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins.
 - Each page remembers where its sound was. Coming back to a page resumes it from there (a second and a half earlier, so nothing is lost in the fade).
-- Turning the page is a calm handover: the old place drifts down over 3 s, and halfway through, once it is quiet, the new place begins rising softly over 4 s. Fades follow perceived loudness and ease in and out at both ends. If the same page only drops out for a moment, it just dips and comes back.
+- Turning the page is a calm handover: the old place drifts down over 3 s, and 1.2 s in, once it is quieter, the new place begins rising softly over 2.5 s. Fades follow perceived loudness and ease in and out at both ends. If the same page only drops out for a moment, it just dips and comes back.
 - Each scene is a one-minute loop with its signature moments in the first 15 seconds. At the end of each minute it fades almost to silence and rises again, like a breath, so you can hear it begin anew. Playback is about 3 dB below full volume.
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
 - Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle (top or bottom tilted away, from either side), rotated or upside down, close up, in warm or dim light, and with the pop-up sofa at the fold. If nothing is found, it also tries a mirrored copy of the frame, for webcams that flip the picture.
-- `targets/spreads.mind` holds 9 images: each full spread plus its left and right page, so one page in view is enough.
-- A page has to be recognised twice in a row before its sound starts, and can drop out of view for 1.5 s before the sound fades.
+- `targets/spreads.mind` holds 18 images: each full spread plus its left and right page, both from the digital artwork and from photos of the printed book (`*_print*.jpg`), so one page in view is enough and the real print's colours, layout and fold shadow are recognised.
+- A page starts its sound once it is recognised in 2 of the last 4 camera checks (so softer pages that are recognised only now and then still start), and can drop out of view for 1.5 s before the sound fades.
 - Everything is self-hosted (MindAR 1.2.5 in `vendor/`), so it works without any CDN.
 
 ## Using it

@@ -19,7 +19,10 @@ try:
         pg.wait_for_function("window.ready === true")
         names = ["ricefields", "reservoir", "ganeshtemple",
                  "ricefields_left", "ricefields_right", "reservoir_left", "reservoir_right",
-                 "ganeshtemple_left", "ganeshtemple_right"]
+                 "ganeshtemple_left", "ganeshtemple_right",
+                 "ricefields_print", "reservoir_print", "ganeshtemple_print",
+                 "ricefields_print_left", "ricefields_print_right", "reservoir_print_left", "reservoir_print_right",
+                 "ganeshtemple_print_left", "ganeshtemple_print_right"]
         data = pg.evaluate("compileTargets(%s)" % [f"../targets/{n}.jpg" for n in names])
         out = os.path.join(ROOT, "targets", "spreads.mind")
         open(out, "wb").write(base64.b64decode(data))

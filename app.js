@@ -3,20 +3,23 @@ import { Controller } from "./vendor/mindar/mindar-image.prod.js";
 // Audio for each spread.
 const SCENES = ["audio/ricefields.mp3", "audio/reservoir.mp3", "audio/ganeshtemple.mp3"];
 
-// targets/spreads.mind holds 9 images, compiled in this order:
-// the 3 full spreads, then the left and right page of each spread.
+// targets/spreads.mind holds 18 images, compiled in this order:
+//  0-8   the digital artwork: 3 full spreads, then the left and right page of each spread
+//  9-17  the same, made from photos of the printed book (true print colours, layout and fold shadow)
 // Any of them starts that spread's sound, so it works close up, at an angle, or with one page in view.
-const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2];
+const TARGET_SCENE = [0, 1, 2, 0, 0, 1, 1, 2, 2, 0, 1, 2, 0, 0, 1, 1, 2, 2];
+const PRINT_FIRST = [9, 10, 11, 12, 13, 14, 15, 16, 17, 0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 const LOOP_SECONDS = 60;   // each scene is a one-minute seamless loop
 const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds before where it faded out
 const VOLUME = 0.7;        // overall level (about 3 dB below full)
-const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
+const FOUND_HITS = 2;      // a page has to be recognised in 2 of the last 4 camera checks before its sound starts
+const WINDOW = 4;
 const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
-const FADE_IN = 4.0;       // seconds: a page's sound rises slowly from silence
+const FADE_IN = 2.5;       // seconds: a page's sound rises from silence
 const FADE_OUT = 3.0;      // seconds: a page's sound drifts away when the book leaves the camera
 const TURN_OUT = 3.0;      // seconds: on a page turn, the old place drifts down...
-const TURN_OVERLAP = 1.5;  // ...and the new place starts rising this far into it, once the old one is already quiet
+const TURN_OVERLAP = 1.2;  // ...and the new place starts rising this far into it, once the old one is already quiet
 const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
 const video = document.getElementById("cam");
@@ -140,14 +143,22 @@ function stopVoice(i, fade = FADE_OUT) {
 // ---------------------------------------------------------------- page recognition
 let mindBuffer = null;
 let controller = null;
-let streak = { scene: -1, count: 0 };
+let recent = [];           // results of the last few camera checks (scene index or -1)
+let emptyChecks = 0;
 let lastSeen = 0;          // time the current page was last recognised
 let preferMirror = false;  // set once a mirrored picture has been recognised, so it is tried first
 
+function remember(s) {
+  recent.push(s);
+  if (recent.length > WINDOW) recent.shift();
+}
+
 function pageSeen(s) {
-  if (streak.scene === s) streak.count++; else streak = { scene: s, count: 1 };
+  remember(s);
+  emptyChecks = 0;
   if (s === current) { lastSeen = performance.now(); return; }
-  if (streak.count >= FOUND_PASSES) {
+  // A page that is only recognised now and then (soft skies, glare) still counts once it shows up twice in the last few checks.
+  if (recent.filter((x) => x === s).length >= FOUND_HITS) {
     let delay = 0;
     // Turning to a new page: the old place drifts down, and once it is quiet the new one rises underneath.
     if (current >= 0 && voices[current].playing) { stopVoice(current, TURN_OUT); delay = TURN_OVERLAP; }
@@ -158,7 +169,8 @@ function pageSeen(s) {
 }
 
 function nothingSeen() {
-  streak = { scene: -1, count: 0 };
+  remember(-1);
+  emptyChecks++;
 }
 
 function checkLost() {
@@ -179,8 +191,7 @@ async function recognise(c, frame, gen) {
   const { featurePoints } = await c.detect(frame);
   if (!featurePoints.length) return -1;
   // Check the page that is already playing first, then the rest.
-  const order = TARGET_SCENE.map((_, t) => t)
-    .sort((a, b) => (TARGET_SCENE[b] === current) - (TARGET_SCENE[a] === current));
+  const order = PRINT_FIRST.slice().sort((a, b) => (TARGET_SCENE[b] === current) - (TARGET_SCENE[a] === current));
   for (const t of order) {
     if (gen !== generation) return -1;
     const { modelViewTransform } = await c.match(featurePoints, t);
@@ -207,7 +218,8 @@ async function scanLoop(gen) {
       scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
       try {
         // Try the picture as it comes, then a mirrored copy (some laptop webcams flip the image).
-        const views = preferMirror ? [true, false] : [false, true];
+        // The mirrored copy is tried every third empty check, to keep things quick.
+        const views = preferMirror ? [true, false] : emptyChecks % 3 === 2 ? [false, true] : [false];
         let hit = -1;
         for (const mirrored of views) {
           const frame = mirrored ? mirrorFrame() : scanCanvas;
