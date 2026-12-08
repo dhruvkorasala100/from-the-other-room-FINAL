@@ -26,7 +26,12 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 
 ## Using it
 
-1. Open the GitHub Pages link on your phone (the camera needs https): https://dhruvkorasala100.github.io/from-the-other-room-FINAL/
+<p align="center">
+  <img src="qr-code.png" alt="QR code linking to the From the Other Room web app" width="220"><br>
+  <em>Scan to open the book on your phone</em>
+</p>
+
+1. Open the GitHub Pages link on your phone (the camera needs https), or scan the QR code above: https://dhruvkorasala100.github.io/from-the-other-room-FINAL/
 2. Turn the ringer on and the volume up, allow the camera, and tap the screen once.
 3. Show a spread to the camera.
 
