@@ -25,7 +25,8 @@ try:
                  "ganeshtemple_print_left", "ganeshtemple_print_right",
                  "ricefields_print_side_left", "ricefields_print_side_right", "ricefields_print_tilt_back",
                  "reservoir_print_side_left", "reservoir_print_side_right", "reservoir_print_tilt_back",
-                 "ganeshtemple_print_side_left", "ganeshtemple_print_side_right", "ganeshtemple_print_tilt_back"]
+                 "ganeshtemple_print_side_left", "ganeshtemple_print_side_right", "ganeshtemple_print_tilt_back",
+                 "ricefields_print_tilt_forward", "reservoir_print_tilt_forward", "ganeshtemple_print_tilt_forward"]
         data = pg.evaluate("compileTargets(%s)" % [f"../targets/{n}.jpg" for n in names])
         out = os.path.join(ROOT, "targets", "spreads.mind")
         open(out, "wb").write(base64.b64decode(data))

@@ -17,10 +17,12 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
 - Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking.
-- `targets/spreads.mind` holds 27 images: each spread and its left and right page from the digital artwork and from photos of the printed book (`*_print*.jpg`), plus each printed spread seen steeply from the left, from the right and tilted back (`*_print_side_*`, `*_print_tilt_back`).
+- `targets/spreads.mind` holds 30 images: each spread and its left and right page from the digital artwork and from photos of the printed book (`*_print*.jpg`), plus each printed spread seen steeply from the left, from the right, tilted back and tipped forward (`*_print_side_*`, `*_print_tilt_back`, `*_print_tilt_forward`).
 - Lighting correction (`lighting.js`): each camera frame can also be looked at with its brightness and contrast evened out, or evened out patch by patch (for glare spots and shadows). The app tries the way that worked last, plus one other way per check, so every check stays quick.
 - Mirrored webcams: if pages keep turning up only in a mirrored view, the app un-flips every frame from then on.
-- Tested on 192 views with no wrong pages: tilts up to about 65 degrees in every direction, rotated and upside down, near and far, one page or a corner, very dark, overexposed, warm and cool lamplight, glare, hand shadow, fog, grain, blur, mirrored, and with the pop-up sofa at the fold.
+- Zoomed windows: when the pop-up sofa and glare leave only the outer corners of a spread visible, magnified left and right windows of the frame let the corners be recognised.
+- The sofa: it is the same on every page, so it never starts a page, but leaning in close to it keeps the current place playing (up to 20 s without the page itself being recognised).
+- Tested on 768 views (192 without the sofa, and 192 each with a full-size, 75% and higher-placed sofa at the fold) with no wrong pages; everything passes except when the sofa fills the whole camera view, which the sofa hold covers. Conditions: tilts up to about 65 degrees in every direction, rotated and upside down, near and far, one page or a corner, very dark, overexposed, warm and cool lamplight, glare, hand shadow, fog, grain, blur, mirrored, and with the pop-up sofa at the fold.
 - A page starts its sound once it is recognised in 2 of the last 4 camera checks (so softer pages that are recognised only now and then still start), and can drop out of view for 1.5 s before the sound fades.
 - Everything is self-hosted (MindAR 1.2.5 in `vendor/`), so it works without any CDN.
 
