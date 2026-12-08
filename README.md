@@ -12,8 +12,8 @@ A web AR companion for the artist's book *From the Other Room*. Point a camera a
 
 - Open the link and the camera starts. Show a spread to the camera and its sound fades in; turn the page and it fades out and the next place begins.
 - Each page remembers where its sound was. Coming back to a page resumes it from there (a second and a half earlier, so nothing is lost in the fade).
-- Turning the page crossfades: the new place rises over 3 s while the last one eases away over 2.5 s, on smooth equal-power curves. If a page comes back while it is still fading out, it rises again in place.
-- Each scene is a one-minute loop with its signature moments in the first 15 seconds. It eases down gently (about 8 dB) into each loop point and back up, so a repeat never feels like a restart. Playback is about 3 dB below full volume.
+- Turning the page is a clear, calm change of place: the old sound fades fully out (1.6 s), there is a short quiet breath (0.7 s), then the new place rises from silence (3 s). If the same page only drops out for a moment, it just dips and comes back.
+- Each scene is a one-minute loop with its signature moments in the first 15 seconds. At the end of each minute it fades almost to silence and rises again, like a breath, so you can hear it begin anew. Playback is about 3 dB below full volume.
 - Tap the screen once to turn sound on (phones block web audio until the first tap).
 - The button in the top-right corner switches between cameras: front and back (and other lenses) on a phone, built-in or external on a laptop.
 - Recognition uses [MindAR](https://github.com/hiukim/mind-ar-js)'s image detector on its own, without 3D tracking, so pages are recognised at an angle (top or bottom tilted away, from either side), rotated or upside down, close up, in warm or dim light, and with the pop-up sofa at the fold. If nothing is found, it also tries a mirrored copy of the frame, for webcams that flip the picture.

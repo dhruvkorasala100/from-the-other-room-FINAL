@@ -13,8 +13,10 @@ const RESUME_BACK = 1.5;   // when a page comes back, resume this many seconds b
 const VOLUME = 0.7;        // overall level (about 3 dB below full)
 const FOUND_PASSES = 2;    // a page has to be recognised this many times in a row before its sound starts
 const LOST_MS = 1500;      // how long a page can be out of view before its sound fades out
-const FADE_IN = 3.0;       // seconds: a new page's sound rises slowly
-const FADE_OUT = 2.5;      // seconds: the previous page's sound eases away underneath it
+const FADE_IN = 3.0;       // seconds: a page's sound rises slowly from silence
+const FADE_OUT = 2.5;      // seconds: a page's sound fades away when the book leaves the camera
+const TURN_OUT = 1.6;      // seconds: on a page turn, the old place fades fully out first
+const TURN_BREATH = 0.7;   // seconds of quiet between places, so a new page is clearly a new place
 const SCAN_SIZE = 640;     // the camera frame is scaled so its longer side is this many pixels
 
 const video = document.getElementById("cam");
@@ -69,7 +71,7 @@ function firstSound(buf) {
 }
 
 // Smooth (equal-power) fades, so one place dissolves into the next instead of cutting.
-function fadeTo(param, target, seconds) {
+function fadeTo(param, target, seconds, delay = 0) {
   const t = ctx.currentTime;
   let from = param.value;
   if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t);
@@ -80,10 +82,10 @@ function fadeTo(param, target, seconds) {
     const shape = target > from ? Math.sin((x * Math.PI) / 2) : 1 - Math.cos((x * Math.PI) / 2);
     curve[k] = from + (target - from) * shape;
   }
-  param.setValueCurveAtTime(curve, t + 0.01, seconds);
+  param.setValueCurveAtTime(curve, t + 0.01 + delay, seconds);
 }
 
-function startVoice(i) {
+function startVoice(i, delay = 0) {
   if (!ctx || buffers.length < SCENES.length) return;
   const v = voices[i];
   if (v.playing) return;
@@ -105,27 +107,28 @@ function startVoice(i) {
   const gain = ctx.createGain();
   gain.gain.value = 0;
   src.connect(gain).connect(master);
-  src.start(0, ls + v.offset);   // resume where this page left off
-  fadeTo(gain.gain, 1, FADE_IN);
-  Object.assign(v, { source: src, gain, playing: true, startedAt: ctx.currentTime, startOffset: v.offset });
+  src.start(ctx.currentTime + delay, ls + v.offset);   // resume where this page left off
+  fadeTo(gain.gain, 1, FADE_IN, delay);
+  Object.assign(v, { source: src, gain, playing: true, startedAt: ctx.currentTime + delay, startOffset: v.offset });
 }
 
-function stopVoice(i) {
+function stopVoice(i, fade = FADE_OUT) {
   const v = voices[i];
   if (!v.playing || !ctx) return;
   const t = ctx.currentTime;
-  fadeTo(v.gain.gain, 0, FADE_OUT);
+  fadeTo(v.gain.gain, 0, fade);
   // Remember where this page's sound was, so coming back resumes it (a little before the fade began).
   const loopLen = Math.min(LOOP_SECONDS, buffers[i].duration - loopStart[i]);
-  const pos = (v.startOffset + (t - v.startedAt)) % loopLen;
-  v.offset = (pos - RESUME_BACK + loopLen) % loopLen;
+  const pos = (v.startOffset + Math.max(0, t - v.startedAt)) % loopLen;
+  // (If it never got past its quiet breath, keep its place exactly.)
+  v.offset = t < v.startedAt ? v.startOffset : (pos - RESUME_BACK + loopLen) % loopLen;
   v.playing = false;
   const src = v.source;
   v.stopTimer = setTimeout(() => {
     try { src.stop(); } catch (_) {}
     if (v.source === src) Object.assign(v, { source: null, gain: null });
     v.stopTimer = null;
-  }, FADE_OUT * 1000 + 150);
+  }, fade * 1000 + 150);
 }
 
 // ---------------------------------------------------------------- page recognition
@@ -139,10 +142,12 @@ function pageSeen(s) {
   if (streak.scene === s) streak.count++; else streak = { scene: s, count: 1 };
   if (s === current) { lastSeen = performance.now(); return; }
   if (streak.count >= FOUND_PASSES) {
-    if (current >= 0) stopVoice(current);
+    let delay = 0;
+    // Turning to a new page: let the old place fade fully out, leave a short quiet breath, then begin the new one.
+    if (current >= 0 && voices[current].playing) { stopVoice(current, TURN_OUT); delay = TURN_OUT + TURN_BREATH; }
     current = s;
     lastSeen = performance.now();
-    startVoice(s);
+    startVoice(s, delay);
   }
 }
 
@@ -302,7 +307,7 @@ window.__fotr = {
     return voices.map((v, i) => {
       if (!ctx || !buffers[i]) return null;
       const loopLen = Math.min(LOOP_SECONDS, buffers[i].duration - loopStart[i]);
-      return v.playing ? (v.startOffset + (ctx.currentTime - v.startedAt)) % loopLen : v.offset;
+      return v.playing ? (v.startOffset + Math.max(0, ctx.currentTime - v.startedAt)) % loopLen : v.offset;
     });
   },
 };
